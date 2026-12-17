@@ -70,6 +70,8 @@ The project includes a GitHub Actions workflow (`check_api.yml`) to automate the
 2. Sets up Python and installs dependencies.
 3. Executes the `main.py` script with environment variables passed securely via GitHub Secrets.
 
+To enable notifications, add the `BOT_TOKEN` and `CHAT_ID` repository secrets under **Settings → Secrets and variables → Actions**. The workflow can be started manually from the **Actions** tab using **Check API and Notify → Run workflow**.
+
 ---
 
 ## Usage
