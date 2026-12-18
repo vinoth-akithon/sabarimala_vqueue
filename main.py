@@ -1,6 +1,6 @@
 """Monitor the public Sabarimala virtual-queue availability response.
 
-This program intentionally uses only the documented/public availability endpoint.  It
+This program intentionally uses only the configured public availability endpoint. It
 never logs in, solves a CAPTCHA, reuses browser cookies, or tries to evade an access
 control.  If the service starts requiring an interactive login or CAPTCHA, a person
 must complete that process on the official site instead of automating around it.
