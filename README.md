@@ -1,100 +1,135 @@
-# Sabarimala Virtual Queue Notification System
+# Sabarimala Virtual Queue Availability Notifier
 
-This project is a Python-based notification system designed to monitor the availability of booking slots for the Sabarimala Virtual Queue. It periodically checks the booking status via an external API and sends notifications to a Telegram chat when slots become available.
+A small, defensive Telegram notifier for the **public** Sabarimala virtual-queue availability response. It checks once per run and sends a message when it sees a newly available date (or only dates you explicitly watch).
 
----
+> **Important:** this project is an availability monitor, not a booking bot. It does not sign in, submit bookings, solve CAPTCHA challenges, replay cookies/tokens, impersonate a browser, or attempt to bypass rate limits or bot protection. If the operator requires an interactive login, OTP, or CAPTCHA, complete that step yourself on the official site/app or request a supported API from the operator.
 
-## Features
+## What was wrong with the old script
 
-- **API Monitoring**: Calls the Sabarimala Virtual Queue API to check for available booking slots.
-- **Telegram Notifications**: Sends real-time alerts to a specified Telegram chat using the Telegram Bot API.
-- **Customizable Schedule**: Runs every 5 minutes using GitHub Actions.
-- **Secure Configuration**: Uses environment variables to store sensitive information like API URLs and tokens.
+The original `main.py` had several reliability and safety problems:
 
----
+- It hard-coded the API URL, so the `API_URL` GitHub secret described in the workflow was silently ignored.
+- It disabled TLS certificate verification with `verify=False` and hid the resulting warnings.
+- It had no connection timeout, response-shape validation, retry policy, or useful handling for 401/403/405/429 responses.
+- It sent a Telegram message every run—even when no dates were available—rather than alerting on a change.
+- It did not retain the prior result locally, so it could not suppress duplicate alerts.
 
-## Prerequisites
+The replacement fixes these issues without trying to circumvent any access control.
 
-### 1. Python Environment
+## Security first
 
-- Python 3.9 or higher
-- Install the required dependencies:
-  ```bash
-  pip install -r requirements.txt
-  ```
+- Never put a Sabarimala account password in `.env`, GitHub Secrets for this project, source code, logs, or Telegram.
+- The login password previously shared in chat is **not used by this update**. Reset it in the official service because it has been exposed, and enable any account security options the service provides.
+- Store only the Telegram bot token and chat ID as secrets. The included `.env.example` contains placeholders only.
+- The notifier performs booking **verification and booking manually** in the official website/app after it sends an alert.
 
-### 2. Telegram Bot Setup
+## Requirements
 
-- Create a Telegram bot using [BotFather](https://core.telegram.org/bots#botfather).
-- Obtain the bot token and chat ID.
+- Python 3.9+
+- A Telegram bot token and destination chat ID
 
-### 3. Environment Variables
+Install dependencies:
 
-Create a `.env` file in the project directory with the following keys:
+```bash
+python -m pip install -r requirements.txt
+```
+
+Copy the safe template and fill in only Telegram values:
+
+```bash
+cp .env.example .env
+```
+
+Required configuration:
 
 ```env
-API_URL=https://sabarimalaonline.org/api/eDarshan/darshansummary/100001
-BOT_TOKEN=your_telegram_bot_token
-CHAT_ID=your_chat_id
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token
+CHAT_ID=your_telegram_chat_id
 ```
 
----
+`BOT_TOKEN` is still accepted for compatibility with the old GitHub Secret name, but `TELEGRAM_BOT_TOKEN` is preferred.
 
-## How It Works
+## Configuration
 
-1. The script calls the external API to fetch the booking status.
-2. If booking slots are available, it sends a notification to the configured Telegram chat.
-3. The script is scheduled to run every 5 minutes using GitHub Actions.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `SLOTS_API_URL` | the legacy public availability endpoint | Replace only with a current **officially supported** endpoint. `API_URL` is also accepted for backward compatibility. |
+| `TELEGRAM_BOT_TOKEN` | — | Telegram bot token (legacy `BOT_TOKEN` also works). |
+| `CHAT_ID` | — | Telegram chat/channel recipient ID. |
+| `WATCH_DATES` | empty | Optional comma-separated dates, for example `2026-12-20,2026-12-21`. Empty alerts on any available date. |
+| `STATE_FILE` | `.state/sabarimala-availability.json` | File used to remember the most recent successful result. |
+| `NOTIFY_ON_EVERY_RUN` | `false` | Set to `true` only when repeated reminders are wanted. |
+| `REQUEST_TIMEOUT_SECONDS` | `20` | Per-request timeout. |
+| `DRY_RUN` | `false` | Print a prospective alert without contacting Telegram or writing state. |
 
----
+Run it once:
 
-## Project Structure
-
+```bash
+python main.py
 ```
-.
-├── main.py                # Main script to monitor API and send notifications
-├── requirements.txt       # Python dependencies
-├── .env                   # Environment variables (not included in GitHub)
-├── .github/workflows/     # GitHub Actions workflow files
-│   └── check_api.yml      # Workflow to run the script every 5 minutes
-└── README.md              # Project documentation
+
+To confirm the availability parsing and message rendering without contacting Telegram or changing state:
+
+```bash
+python main.py --dry-run
 ```
 
----
+For durable duplicate suppression, run it from a machine/container with a persistent filesystem, for example with cron:
 
-## GitHub Actions Workflow
+```cron
+*/15 * * * * cd /path/to/sabarimala_vqueue && /usr/bin/python3 main.py >> notifier.log 2>&1
+```
 
-The project includes a GitHub Actions workflow (`check_api.yml`) to automate the script execution. The workflow:
+A 15-minute interval is intentionally conservative. Do not increase the polling rate to work around a 429 response or an access challenge.
 
-1. Runs every 5 minutes.
-2. Sets up Python and installs dependencies.
-3. Executes the `main.py` script with environment variables passed securely via GitHub Secrets.
+## Telegram behavior
 
-To enable notifications, add the `BOT_TOKEN` and `CHAT_ID` repository secrets under **Settings → Secrets and variables → Actions**. The workflow can be started manually from the **Actions** tab using **Check API and Notify → Run workflow**.
+On a successful check the program saves the matching dates in `STATE_FILE`:
 
----
+- First observation of an open matching date → sends one alert.
+- Same date still open on the next run → sends no duplicate alert.
+- No matching dates → updates state to empty.
+- A date opens again after being observed closed → sends a new alert.
 
-## Usage
+If Telegram delivery fails, state is not updated, so the next successful run can try again.
 
-1. Clone the repository:
-   ```bash
-   git clone <repository-url>
-   ```
-2. Set up the `.env` file with your API URL, bot token, and chat ID.
-3. Run the script locally:
-   ```bash
-   python3 main.py
-   ```
-4. Push the code to GitHub to enable the automated workflow.
+## GitHub Actions
 
----
+The included workflow runs every 15 minutes and also supports **Run workflow** from the Actions tab. Configure these repository secrets:
 
-## Contributing
+- `BOT_TOKEN` (or change the workflow to use `TELEGRAM_BOT_TOKEN`)
+- `CHAT_ID`
+- Optional: `API_URL` if the official operator publishes a replacement endpoint
 
-Feel free to submit issues or pull requests if you have suggestions or improvements for the project.
+You can create a repository variable named `WATCH_DATES` for an optional comma-separated target list.
 
----
+GitHub-hosted runners are ephemeral, so a state file does not survive from one scheduled run to the next. That means an open date can notify again on each scheduled run. This is intentional rather than using cookies or an unsupported mutable cache as a pseudo-database. For change-only alerts, use a persistent runner/cron job, or provide a legitimate persistent store under your control.
 
-## License
+## Diagnosing failures
 
-This project is licensed under the MIT License. See the `LICENSE` file for details.
+The program does not log response bodies, cookies, tokens, passwords, bot tokens, or chat IDs.
+
+| Result | Meaning | Correct next step |
+| --- | --- | --- |
+| `401` or `403` / `ACCESS RESTRICTED` | The official service requires authorization or an interactive challenge. | Do not scrape/replay browser sessions. Use the official app/site manually or ask the service operator for API access. |
+| `405` | The endpoint/method changed. | Confirm a current official endpoint before changing `SLOTS_API_URL` or the client. |
+| `429` | The notifier is rate-limited. | Slow the scheduler and wait; do not retry aggressively. |
+| Non-JSON response | The endpoint changed or returned an interactive page. | Treat it as a service change and use the official route. |
+| Telegram delivery error | The availability check worked but the message was not accepted. | Verify the Telegram bot token, chat ID, and that the bot can post to the target. |
+
+## Tests
+
+The unit tests use mocked HTTP responses; they do not call Sabarimala or Telegram.
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Project layout
+
+```text
+main.py                    # Availability client, state handling, Telegram delivery
+.env.example               # Safe configuration template
+.github/workflows/check_api.yml
+tests/test_main.py         # Parsing, protection, state, and duplicate-alert tests
+```
